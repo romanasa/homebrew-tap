@@ -1,0 +1,69 @@
+name: Overtone Homebrew
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Casks/overtone.rb
+      - .github/workflows/homebrew.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: Homebrew · ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    env:
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      APP: /Applications/Overtone.app
+      DRIVER: /Library/Audio/Plug-Ins/HAL/HALEQ.driver
+      DAEMON: /Library/LaunchDaemons/local.haleq.bridge.plist
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install from the public tap
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          for path in "$APP" "$DRIVER" "$DAEMON"; do
+            test ! -e "$path" && test ! -L "$path" || exit 1
+          done
+          uname -m
+          brew --version
+          brew install --cask romanasa/tap/overtone
+          cmp Casks/overtone.rb "$(brew --repository romanasa/tap)/Casks/overtone.rb"
+      - name: Check the app, driver and service
+        run: |
+          brew list --cask --versions overtone
+          pkgutil --pkg-info local.haleq.pkg
+          test "$(plutil -extract OvertonePackage raw -o - "$DRIVER/Contents/Info.plist")" = local.haleq.pkg
+          plutil -lint "$DAEMON"
+          test "$(plutil -extract Label raw -o - "$DAEMON")" = local.haleq.bridge
+          for path in "$APP" "$DRIVER" "$DAEMON"; do
+            test "$(stat -f %u "$path")" = 0
+          done
+          for path in "$APP" "$APP/Contents/Helpers/Player" "$DRIVER" "$DRIVER/Contents/Helpers/Bridge"; do
+            codesign --verify --deep --strict --all-architectures "$path"
+          done
+          "$APP/Contents/MacOS/HALEqualizer" --smoke-test
+      - name: Reinstall and remove via Homebrew
+        run: |
+          brew reinstall --cask romanasa/tap/overtone
+          "$APP/Contents/MacOS/HALEqualizer" --smoke-test
+          brew uninstall --cask overtone
+          for path in "$APP" "$DRIVER" "$DAEMON"; do
+            test ! -e "$path"
+            test ! -L "$path"
+          done
