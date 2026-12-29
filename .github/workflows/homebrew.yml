@@ -58,6 +58,12 @@ jobs:
             codesign --verify --deep --strict --all-architectures "$path"
           done
           "$APP/Contents/MacOS/HALEqualizer" --smoke-test
+          source_dir=("$(brew --caskroom)"/overtone/*/overtone-*)
+          test "${#source_dir[@]}" = 1
+          cmp "${source_dir[0]}/src/hal/local.haleq.bridge.plist" "$DAEMON"
+          xcrun clang++ -mmacosx-version-min=14.4 -std=c++17 "${source_dir[0]}/tests/package.cpp" \
+            -framework CoreFoundation -framework CoreAudio -o "$RUNNER_TEMP/test-product"
+          "$RUNNER_TEMP/test-product" "$DRIVER"
       - name: Reinstall and remove via Homebrew
         run: |
           brew reinstall --cask romanasa/tap/overtone
