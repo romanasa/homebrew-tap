@@ -1,6 +1,6 @@
 cask "overtone" do
-  version "1.0.0-beta.3"
-  sha256 "bf33f090496be96147e1292583b12392a3459e2303c4ad15cd68386892bf9da2"
+  version "1.0.0-beta.4"
+  sha256 "c85fec62f1ba73d2307395819a8e2b538493fb718d975cc860f6a9e170dc7b30"
 
   url "https://github.com/romanasa/overtone/archive/refs/tags/v#{version}.tar.gz"
   name "Overtone"
