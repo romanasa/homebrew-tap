@@ -6,6 +6,7 @@ on:
     paths:
       - Casks/overtone.rb
       - .github/workflows/homebrew.yml
+      - tests/**
   workflow_dispatch:
 
 permissions:
@@ -34,17 +35,32 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Install from the public tap
+      - name: Install on a clean Mac
         run: |
+          set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           for path in "$APP" "$DRIVER" "$DAEMON"; do
             test ! -e "$path" && test ! -L "$path" || exit 1
           done
           uname -m
           brew --version
-          brew install --cask romanasa/tap/overtone
+          brew tap romanasa/tap
+          public="$(brew --repository romanasa/tap)/Casks/overtone.rb"
+          version() { awk -F'"' '/^  version "/ {print $2}' "$1"; }
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            if [[ "$(version "$public")" == "$(version Casks/overtone.rb)" ]]; then
+              # Same-version packaging change. Test install and reinstall
+              # with the candidate instead of a no-op brew upgrade.
+              cp Casks/overtone.rb "$public"
+            else
+              echo "UPGRADE=yes" >> "$GITHUB_ENV"
+              brew install --cask romanasa/tap/overtone
+              exit 0
+            fi
+          fi
+          bash tests/check-audio.sh install
       - name: Upgrade from the public cask to the release candidate
-        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        if: env.UPGRADE == 'yes'
         run: |
           set -euo pipefail
           old=$(brew list --cask --versions overtone)
@@ -52,7 +68,7 @@ jobs:
           # Change only this disposable runner's tap. Keep the installed cask
           # metadata and its original uninstaller for a real brew upgrade.
           cp Casks/overtone.rb "$(brew --repository romanasa/tap)/Casks/overtone.rb"
-          brew upgrade --cask overtone
+          bash tests/check-audio.sh upgrade
           new=$(brew list --cask --versions overtone)
           after=$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")
           test "$after" -gt "$before"
@@ -88,10 +104,10 @@ jobs:
           xcrun clang++ -mmacosx-version-min=14.4 -std=c++17 "${source_dir[0]}/tests/package.cpp" \
             -framework CoreFoundation -framework CoreAudio -o "$RUNNER_TEMP/test-product"
           "$RUNNER_TEMP/test-product" "$DRIVER"
-      - name: Reinstall from the public tap
-        if: github.ref == 'refs/heads/main'
+      - name: Reinstall with a live Bridge
+        if: env.UPGRADE != 'yes'
         run: |
-          brew reinstall --cask romanasa/tap/overtone
+          bash tests/check-audio.sh reinstall
           "$APP/Contents/MacOS/HALEqualizer" --smoke-test
       - name: Remove via Homebrew
         run: |
