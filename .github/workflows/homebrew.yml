@@ -43,9 +43,28 @@ jobs:
           uname -m
           brew --version
           brew install --cask romanasa/tap/overtone
-          cmp Casks/overtone.rb "$(brew --repository romanasa/tap)/Casks/overtone.rb"
+      - name: Upgrade from the public cask to the release candidate
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          old=$(brew list --cask --versions overtone)
+          before=$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")
+          # Change only this disposable runner's tap. Keep the installed cask
+          # metadata and its original uninstaller for a real brew upgrade.
+          cp Casks/overtone.rb "$(brew --repository romanasa/tap)/Casks/overtone.rb"
+          brew upgrade --cask overtone
+          new=$(brew list --cask --versions overtone)
+          after=$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")
+          test "$after" -gt "$before"
+          test "$old" != "$new"
+          echo "Upgraded $old -> $new (build $before -> $after)"
       - name: Check the app, driver and service
         run: |
+          set -euo pipefail
+          cmp Casks/overtone.rb "$(brew --repository romanasa/tap)/Casks/overtone.rb"
+          expected=$(awk -F'"' '/^  version "/ {print $2}' Casks/overtone.rb)
+          test -n "$expected"
+          test "$(plutil -extract OvertoneVersion raw -o - "$APP/Contents/Info.plist")" = "$expected"
           brew list --cask --versions overtone
           pkgutil --pkg-info local.haleq.pkg
           test "$(plutil -extract OvertonePackage raw -o - "$DRIVER/Contents/Info.plist")" = local.haleq.pkg
@@ -60,14 +79,22 @@ jobs:
           "$APP/Contents/MacOS/HALEqualizer" --smoke-test
           source_dir=("$(brew --caskroom)"/overtone/*/overtone-*)
           test "${#source_dir[@]}" = 1
+          build=$(plutil -extract CFBundleVersion raw -o - "${source_dir[0]}/src/app/Info.plist")
+          for bundle in "$APP" "$DRIVER"; do
+            test "$(plutil -extract CFBundleVersion raw -o - "$bundle/Contents/Info.plist")" = "$build"
+          done
+          echo "Verified Overtone $expected, app and driver build $build"
           cmp "${source_dir[0]}/src/hal/local.haleq.bridge.plist" "$DAEMON"
           xcrun clang++ -mmacosx-version-min=14.4 -std=c++17 "${source_dir[0]}/tests/package.cpp" \
             -framework CoreFoundation -framework CoreAudio -o "$RUNNER_TEMP/test-product"
           "$RUNNER_TEMP/test-product" "$DRIVER"
-      - name: Reinstall and remove via Homebrew
+      - name: Reinstall from the public tap
+        if: github.ref == 'refs/heads/main'
         run: |
           brew reinstall --cask romanasa/tap/overtone
           "$APP/Contents/MacOS/HALEqualizer" --smoke-test
+      - name: Remove via Homebrew
+        run: |
           brew uninstall --cask overtone
           for path in "$APP" "$DRIVER" "$DAEMON"; do
             test ! -e "$path"
