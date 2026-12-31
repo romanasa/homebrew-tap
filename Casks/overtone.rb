@@ -46,22 +46,28 @@ cask "overtone" do
       fi
       /bin/launchctl bootstrap system "$plist" || fallback "Bridge could not be registered"
       echo "Overtone: restarting Core Audio…"
-      /usr/bin/killall -TERM coreaudiod || fallback "Core Audio could not be restarted"
-    RELOAD
+      previous=$(/usr/bin/pgrep -x coreaudiod)
+      if [[ -n "$previous" ]]; then
+        /usr/bin/killall -TERM coreaudiod || fallback "Core Audio could not be restarted"
+      fi
 
-    # Probe HAL as the invoking user. Never change the selected output or start EQ.
-    run "/bin/bash", args: ["-c", <<~'PROBE'], must_succeed: false
-      for ((i=0; i<15; i++)); do
+      # Wait for the old process to exit before looking for the device. Use
+      # only system tools here. Never run the app or Player as root.
+      deadline=$((SECONDS + 15))
+      while ((SECONDS < deadline)); do
         /bin/sleep 1
-        if /Applications/Overtone.app/Contents/Helpers/Player list 2>/dev/null |
-             /usr/bin/grep -Fq '48000 Hz  OUT 2  IN 0  [Overtone]' &&
-           /bin/launchctl print system/local.haleq.bridge 2>/dev/null |
-             /usr/bin/grep -Eq '^[[:space:]]*state = running$'; then
-          exit 0
-        fi
+        for pid in $previous; do
+          if kill -0 "$pid" 2>/dev/null; then continue 2; fi
+        done
+        /usr/sbin/system_profiler SPAudioDataType -timeout 5 2>/dev/null |
+          /usr/bin/grep -Fq 'Overtone' || continue
+        /bin/launchctl print "system/$label" 2>/dev/null |
+          /usr/bin/grep -Eq '^[[:space:]]*state = running$' || continue
+        echo "Overtone audio output is ready. You can open /Applications/Overtone.app."
+        exit 0
       done
-      echo "Warning: Overtone did not become ready in time. Restart your Mac before using EQ." >&2
-    PROBE
+      fallback "the audio output or Bridge did not become ready in time"
+    RELOAD
   end
 
   uninstall script: {
@@ -77,7 +83,7 @@ cask "overtone" do
     Requires macOS 14.4 or later and the Xcode Command Line Tools.
     Install, reinstall and upgrade briefly interrupt all audio. Finish calls first.
     Open /Applications/Overtone.app when done. Restart your Mac if activation fails.
-    Before upgrading or uninstalling, stop EQ, select a physical output for sound
-    and alerts, and quit Overtone. Restart your Mac after uninstalling.
+    Before reinstall, upgrade or removal, stop EQ, select a physical output
+    for sound and alerts, and quit Overtone. Restart your Mac after removal.
   EOS
 end

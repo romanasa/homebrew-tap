@@ -23,6 +23,13 @@ echo "Bridge PID before $1: ${previous_bridge:-none}, after: $current_bridge"
 [[ -n "$current_bridge" && "$current_bridge" != "$previous_bridge" ]]
 "$APP/Contents/Helpers/Player" list | tee "$RUNNER_TEMP/devices"
 grep -F '48000 Hz  OUT 2  IN 0  [Overtone]' "$RUNNER_TEMP/devices"
-# Player check also verifies the XPC handshake when a physical output exists.
-"$APP/Contents/Helpers/Player" check || [[ $? == 8 ]]
+# Require the XPC handshake on machines with a playable output. Intel VMs
+# with only Null Audio Device and Overtone have no physical destination.
+"$APP/Contents/Helpers/Player" check || {
+    [[ $? == 8 ]]
+    grep -q 'Null Audio Device' "$RUNNER_TEMP/devices"
+    if grep -E 'OUT [1-9]' "$RUNNER_TEMP/devices" | grep -Fv -e 'Null Audio Device' -e '[Overtone]'; then exit 1; fi
+    echo 'No physical output on this host. HAL and Bridge verified, skipping playback destination.'
+}
 if grep -F 'Warning: Overtone' "$log"; then exit 1; fi
+grep -Fq 'Overtone audio output is ready.' "$log"
